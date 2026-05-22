@@ -2,15 +2,14 @@
 # -*- coding: utf-8 -*-
 
 """
-Bot d'automatisation de blog SEO/GEO pour un carrossier de véhicules de collection.
-- Génère un article en français via DeepSeek-V4-Pro (OpenRouter).
-- Publie l'article en tant qu'article privé dans WordPress (REST API).
-- Utilise une catégorie cachée pour regrouper tous les articles SEO.
+Bot SEO/GEO pour le blog Flask d'Anthony (carrossier véhicules de collection).
+- Génère un article en français via OpenRouter (model: z-ai/glm-4.5-air:free).
+- Sauvegarde l'article en Markdown dans le dossier posts/
+  pour qu'il soit servi par le blog Flask.
 """
 
 import os
-import json
-import random
+import re
 import datetime
 from pathlib import Path
 
@@ -24,16 +23,12 @@ env_path = Path(__file__).with_name(".env")
 load_dotenv(dotenv_path=env_path)
 
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
-WP_SITE = os.getenv("WP_SITE").rstrip("/")
-WP_USER = os.getenv("WP_USER")
-WP_APP_PASS = os.getenv("WP_APP_PASS")
-WP_HIDDEN_CAT_ID = int(os.getenv("WP_HIDDEN_CAT_ID"))
+POSTS_DIR = os.getenv("POSTS_DIR", "posts")
 
 # ----------------------------------------------------------------------
 # Constantes
 # ----------------------------------------------------------------------
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
-WP_API_URL = f"{WP_SITE}/wp-json/wp/v2/posts"
 
 # ----------------------------------------------------------------------
 # Fonctions auxiliaires
@@ -90,26 +85,40 @@ def call_openrouter(prompt: str) -> str:
     return msg.get("content") or msg.get("reasoning") or ""
 
 
-def post_to_wordpress(title: str, content_html: str) -> dict:
+def save_article_to_posts(title: str, markdown_content: str) -> str:
     """
-    Publie l'article sur WordPress via le REST API.
-    L'article est créé avec le statut 'private' et assigné à la catégorie cachée.
-    Retourne la réponse JSON de WordPress.
+    Sauvegarde l'article en Markdown dans le dossier posts/.
+    Le nom de fichier est généré à partir de la date et du titre.
+    Retourne le chemin du fichier créé.
     """
-    payload = {
-        "title": title,
-        "content": content_html,
-        "status": "publish",
-        "categories": [WP_HIDDEN_CAT_ID],
-        "comment_status": "closed",
-        "ping_status": "closed",
-    }
-    # Authentification Basic avec nom d'utilisateur + mot de passe d'application
-    auth = (WP_USER, WP_APP_PASS)
-    headers = {"Content-Type": "application/json"}
-    response = requests.post(WP_API_URL, auth=auth, headers=headers, data=json.dumps(payload))
-    response.raise_for_status()
-    return response.json()
+    # Créer le dossier posts/ s'il n'existe pas
+    posts_dir = Path(POSTS_DIR)
+    posts_dir.mkdir(parents=True, exist_ok=True)
+
+    # Slugifier le titre pour le nom de fichier : lowercase, espaces -> tirets, enlever accents
+    slug = title.lower()
+    slug = slug.replace("'", "").replace("-", "-")
+    slug = re.sub(r'[^a-z0-9\- ]', '', slug)
+    slug = slug.replace(' ', '-')
+    slug = re.sub(r'-+', '-', slug).strip('-')
+    # Limiter la longueur du slug
+    slug = slug[:80]
+
+    today = datetime.date.today()
+    filename = f"{today.strftime('%Y-%m-%d')}-{slug}.md"
+    filepath = posts_dir / filename
+
+    # Ajouter la date en en-tête si pas déjà présente
+    content = markdown_content
+    date_header = f"Date : {today.strftime('%d %B %Y')}"
+    if date_header not in content:
+        content = content + f"\n\n---\n*{date_header}*\n"
+
+    with open(filepath, 'w', encoding='utf-8') as f:
+        f.write(content)
+
+    print(f"[SUCCÈS] Article sauvegardé : {filepath}")
+    return str(filepath)
 
 
 def markdown_to_html(markdown_text: str) -> str:
@@ -141,28 +150,26 @@ def main():
     print("[INFO] Génération du prompt...")
     prompt = build_prompt()
 
-    print("[INFO] Appel à OpenRouter (DeepSeek-V4-Pro)...")
+    print("[INFO] Appel à OpenRouter...")
     article_md = call_openrouter(prompt)
-    print(f"[DEBUG] Longueur de l'article Markdown : {len(article_md)} caractères")
+    print(f"[DEBUG] Longueur de l'article : {len(article_md)} caractères")
 
-    print("[INFO] Conversion Markdown en HTML...")
-    article_html = markdown_to_html(article_md)
-
-    # On extrait le premier titre H1 comme titre de l'article WordPress
-    # (si aucun H1 trouvé, on utilise un titre générique)
-    import re
-    h1_match = re.search(r"<h1>(.*?)</h1>", article_html, flags=re.IGNORECASE)
+    # Extraire le titre depuis le premier H1 (# Titre) dans le Markdown
+    h1_match = re.search(r'^#\s+(.+)$', article_md, re.MULTILINE)
     if h1_match:
-        wp_title = h1_match.group(1).strip()
+        title = h1_match.group(1).strip()
     else:
-        wp_title = f"Restauration de véhicules de collection – {datetime.date.today().strftime('%B %Y')}"
+        title = f"Restauration de véhicules de collection – {datetime.date.today().strftime('%B %Y')}"
 
-    print(f"[INFO] Titre choisi pour WordPress : {wp_title}")
+    print(f"[INFO] Titre : {title}")
 
-    print("[INFO] Publication sur WordPress...")
-    wp_response = post_to_wordpress(wp_title, article_html)
-    print(f"[SUCCÈS] Article publié ! ID WordPress : {wp_response.get('id')}")
-    print(f"[INFO] Lien de l'article (admin) : {wp_response.get('link')}")
+    print(f"[INFO] Sauvegarde dans {POSTS_DIR}/...")
+    filepath = save_article_to_posts(title, article_md)
+
+    # Lien direct vers l'article sur le blog Flask
+    filename = Path(filepath).name
+    print(f"[INFO] Article disponible sur : http://localhost:5000/post/{filename}")
+    print(f"[INFO] (ou via le sous-domaine configuré avec le même chemin)")
 
 
 if __name__ == "__main__":
