@@ -99,7 +99,7 @@ def post_to_wordpress(title: str, content_html: str) -> dict:
     payload = {
         "title": title,
         "content": content_html,
-        "status": "private",
+        "status": "publish",
         "categories": [WP_HIDDEN_CAT_ID],
         "comment_status": "closed",
         "ping_status": "closed",
