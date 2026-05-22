@@ -74,19 +74,20 @@ def call_openrouter(prompt: str) -> str:
         "Content-Type": "application/json",
     }
     data = {
-        "model": "deepseek/deepseek-v4-pro",  # vous pouvez remplacer par deepseek/deepseek-v4-flash
+        "model": "z-ai/glm-4.5-air:free",
         "messages": [
             {"role": "system", "content": "Vous êtes un assistant utile qui parle français."},
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.7,
-        "max_tokens": 1500,  # suffisant pour un article de ~1000 mots
+        "max_tokens": 4096,  # suffisant pour un article de ~1000 mots
     }
-    response = requests.post(OPENROUTER_API_URL, headers=headers, json=data, timeout=60)
+    response = requests.post(OPENROUTER_API_URL, headers=headers, json=data, timeout=120)
     response.raise_for_status()
     result = response.json()
-    # La réponse suit le format OpenAI : choices[0].message.content
-    return result["choices"][0]["message"]["content"]
+    # Certains modèles (comme GLM) mettent le contenu dans "reasoning" plutôt que "content"
+    msg = result["choices"][0]["message"]
+    return msg.get("content") or msg.get("reasoning") or ""
 
 
 def post_to_wordpress(title: str, content_html: str) -> dict:
@@ -144,7 +145,7 @@ def main():
     article_md = call_openrouter(prompt)
     print(f"[DEBUG] Longueur de l'article Markdown : {len(article_md)} caractères")
 
-    print("[INFO] Conversion Markdown → HTML...")
+    print("[INFO] Conversion Markdown en HTML...")
     article_html = markdown_to_html(article_md)
 
     # On extrait le premier titre H1 comme titre de l'article WordPress
